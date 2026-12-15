@@ -426,11 +426,14 @@ export default class StatblockSettingTab extends PluginSettingTab {
                                     ) &&
                                     !(await confirm(this.plugin))
                                 ) {
+                                    // Cancelled: don't import the layout.
                                     resolve();
+                                    return;
                                 }
-                                this.plugin.settings.layouts.push(
-                                    this.getDuplicate(layout)
-                                );
+                                const imported = this.getDuplicate(layout);
+                                this.plugin.settings.layouts.push(imported);
+                                // Usable (with its CSS) without restarting.
+                                this.plugin.manager.addLayout(imported);
                                 resolve();
                             } catch (e) {
                                 reject(e);
