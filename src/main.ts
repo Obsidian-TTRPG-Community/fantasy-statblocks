@@ -130,7 +130,6 @@ export default class StatBlockPlugin extends Plugin {
     };
     async onload() {
         console.log("Fantasy StatBlocks loaded");
-        this.app.workspace.trigger("fantasy-statblocks:loaded", null);
 
         await this.loadSettings();
         await this.saveSettings();
@@ -203,6 +202,8 @@ export default class StatBlockPlugin extends Plugin {
 
         (window["FantasyStatblocks"] = this.api) &&
             this.register(() => delete window["FantasyStatblocks"]);
+        // Announce loading once the API is available to other plugins.
+        this.app.workspace.trigger("fantasy-statblocks:loaded", null);
 
         this.registerMarkdownCodeBlockProcessor(
             "statblock",
