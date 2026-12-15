@@ -545,8 +545,17 @@ export default class StatblockSettingTab extends PluginSettingTab {
             name = `${temp} (${index})`;
             index++;
         }
+        // Keep everything the layout defines (CSS properties, dice parsing,
+        // columns, keys of other plugins), but not the bookkeeping of
+        // built-in layouts: the copy is a custom layout of its own.
+        const copy: Partial<DefaultLayout> = fastCopy(layout);
+        delete copy.edited;
+        delete copy.removed;
+        delete copy.version;
+        delete copy.updatable;
         return {
-            blocks: fastCopy(layout.blocks),
+            ...copy,
+            blocks: copy.blocks ?? [],
             name,
             id: nanoid()
         };
