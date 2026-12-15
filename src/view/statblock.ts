@@ -362,6 +362,27 @@ export default class StatBlockRenderer extends MarkdownRenderChild {
         return ret;
     }
 
+    /** The creature as passed to the renderer (not from the bestiary), if any. */
+    #givenCreature: Monster | null = null;
+
+    /** The creature as defined, before building: from the bestiary for code blocks. */
+    #definedCreature(): Monster {
+        if (this.#givenCreature) return copy(this.#givenCreature);
+        const name = this.params.monster ?? this.params.creature;
+        return Object.assign({}, name ? Bestiary.get(name) : undefined) as Monster;
+    }
+
+    /**
+     * Names whose (re)parsing changes this statblock: its creature, also if
+     * it isn't in the bestiary yet, and everything it extends.
+     */
+    #watchedNames(): string[] {
+        const top = Object.assign({}, this.#definedCreature(), this.params);
+        const names = Bestiary.getExtensionNames(top, new Set());
+        const ref = this.params.monster ?? this.params.creature;
+        return ref ? [ref, ...names] : names;
+    }
+
     setCreature(
         params:
             | {
@@ -381,13 +402,46 @@ export default class StatBlockRenderer extends MarkdownRenderChild {
         } else {
             this.params = {};
             this.monster = params.monster;
+            this.#givenCreature = params.monster;
         }
     }
 
     $ui!: Statblock;
     async init() {
-        this.containerEl.empty();
         this.monster = (await this.build()) as Monster;
+        this.#mount();
+
+        /**
+         * Re-render when this creature or one it extends is (re)parsed, e.g.
+         * during the frontmatter parsing at startup, which usually ends after
+         * the open note was drawn. Always rebuild from this statblock's own
+         * creature: an ancestor only changes what it inherits. Registered on
+         * the renderer, so it ends with it.
+         */
+        this.registerEvent(
+            this.plugin.app.workspace.on(
+                "fantasy-statblocks:bestiary:creature-added",
+                async (creature) => {
+                    if (!this.#watchedNames().includes(creature.name)) return;
+                    const layout = this.layout;
+                    this.monster = this.#definedCreature();
+                    this.setLayout();
+                    this.monster = await this.build();
+                    if (this.layout == layout) {
+                        this.$ui.$set({ monster: this.monster });
+                    } else {
+                        // The creature names its own layout.
+                        this.$ui.$destroy();
+                        this.#mount();
+                    }
+                }
+            )
+        );
+    }
+
+    /** Draws the statblock component for the current creature and layout. */
+    #mount() {
+        this.containerEl.empty();
         this.$ui = new Statblock({
             target: this.containerEl,
             props: {
@@ -424,22 +478,6 @@ export default class StatBlockRenderer extends MarkdownRenderChild {
             );
         });
 
-        let extensionNames = Bestiary.getExtensionNames(
-            this.monster,
-            new Set()
-        );
-        this.plugin.registerEvent(
-            this.plugin.app.workspace.on(
-                "fantasy-statblocks:bestiary:creature-added",
-                async (creature) => {
-                    if (extensionNames.includes(creature.name)) {
-                        this.monster = copy(creature);
-                        this.monster = await this.build();
-                        this.$ui.$set({ monster: this.monster });
-                    }
-                }
-            )
-        );
     }
     transformLinks(monster: Partial<Monster>): Partial<Monster> {
         const built = parseYaml(
