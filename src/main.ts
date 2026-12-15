@@ -1,13 +1,15 @@
 import {
     addIcon,
+    arrayBufferToBase64,
     MarkdownPostProcessorContext,
     Notice,
     ObsidianProtocolHandler,
     parseYaml,
     Plugin,
+    requestUrl,
     WorkspaceLeaf
 } from "obsidian";
-import domtoimage from "dom-to-image";
+import { getFontEmbedCSS, toPng } from "html-to-image";
 
 import StatBlockRenderer from "./view/statblock";
 import { nanoid } from "./util/util";
@@ -59,6 +61,81 @@ const DEFAULT_DATA: StatblockData = {
     defaultLayoutsIntegrated: false,
     atomicWrite: false
 };
+
+/** 1×1 transparent PNG, used for images that can't be loaded into an export. */
+const TRANSPARENT_PIXEL =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+/**
+ * html-to-image copies every computed style inline, including the used
+ * `height`. A fixed height keeps a last child's bottom margin from collapsing
+ * through its container, so e.g. the gap after the first trait of a section
+ * vanished in exports. Let containers size to their content again; empty
+ * elements (bars, spacers) keep their height.
+ */
+const EXPORT_CSS = "\n.statblock-content div:not(:empty) { height: auto !important; }";
+
+/**
+ * html-to-image fetches images with `fetch()`, which CORS blocks for most
+ * online images, so they came out as the placeholder. Obsidian's `requestUrl`
+ * isn't subject to CORS: load online images with it and swap them for data
+ * URLs while the export runs. Returns a function that restores the sources.
+ */
+async function inlineRemoteImages(containerEl: Element): Promise<() => void> {
+    const images = Array.from(
+        containerEl.querySelectorAll<HTMLImageElement>("img")
+    ).filter((img) => /^https?:/i.test(img.src));
+    const restore: (() => void)[] = [];
+    await Promise.all(
+        images.map(async (img) => {
+            const src = img.getAttribute("src");
+            const srcset = img.getAttribute("srcset");
+            try {
+                const response = await requestUrl({ url: img.src });
+                const contentType =
+                    Object.entries(response.headers).find(
+                        ([key]) => key.toLowerCase() == "content-type"
+                    )?.[1] ?? "";
+                const type = contentType.split(";")[0].trim();
+                if (!type.startsWith("image/")) {
+                    throw new Error(`not an image (${contentType || "no content type"})`);
+                }
+                img.removeAttribute("srcset");
+                img.src = `data:${type};base64,${arrayBufferToBase64(response.arrayBuffer)}`;
+                restore.push(() => {
+                    if (src != null) img.setAttribute("src", src);
+                    if (srcset != null) img.setAttribute("srcset", srcset);
+                });
+                await img.decode().catch(() => {});
+            } catch (e) {
+                console.warn(
+                    `Fantasy Statblocks: could not load ${img.src} for the export.`,
+                    e
+                );
+            }
+        })
+    );
+    return () => restore.forEach((fn) => fn());
+}
+
+/**
+ * Image-loading failures reject with a bare `Event`, which has no message.
+ * Say which resource failed instead of showing "undefined".
+ */
+function describeError(e: unknown): string {
+    if (e instanceof Error) return e.message;
+    if (e instanceof Event) {
+        const target = e.target as HTMLImageElement | null;
+        const src = target?.src ?? "";
+        const what = src.startsWith("data:image/svg+xml")
+            ? "the rendered statblock"
+            : src
+              ? src.slice(0, 120)
+              : "a resource";
+        return `Could not load ${what} (${e.type}). See the developer console for details.`;
+    }
+    return String(e);
+}
 
 export default class StatBlockPlugin extends Plugin {
     settings: StatblockData;
@@ -388,31 +465,51 @@ export default class StatBlockPlugin extends Plugin {
             .forEach((leaf) => leaf.detach());
     }
 
-    exportAsPng(name: string, containerEl: Element) {
+    async exportAsPng(name: string, containerEl: Element) {
         function filter(node: HTMLElement) {
             return !node.hasClass || !node.hasClass("clickable-icon");
         }
         const content =
             containerEl.querySelector<HTMLDivElement>(".statblock-content");
         if (content) delete content.style["boxShadow"];
-        domtoimage
-            .toPng(containerEl, {
-                filter: filter,
-                style: { height: "100%" }
-            })
-            .then((url) => {
-                const link = document.createElement("a");
-                link.download = name + ".png";
-                link.href = url;
-                link.click();
-                link.detach();
-            })
-            .catch((e) => {
-                new Notice(
-                    `There was an error creating the image: \n\n${e.message}`
-                );
-                console.error(e);
+        /**
+         * html-to-image URI-encodes the whole SVG. dom-to-image only escaped
+         * `#` and newlines, so percent-encoded data URIs in inherited CSS
+         * variables (e.g. a theme's `--hr-image: url("data:image/svg+xml,%3Csvg…")`)
+         * turned into raw `<` and broke every export.
+         */
+        const options = {
+            filter: filter,
+            // The image is sized without the element's outer margin, but the
+            // copied margin would still shift the content and cut off the bottom.
+            style: { height: "100%", margin: "0" },
+            // Export without an image that can't be fetched (missing
+            // attachment, server error) instead of failing.
+            imagePlaceholder: TRANSPARENT_PIXEL
+        };
+        const restoreImages = await inlineRemoteImages(containerEl);
+        try {
+            const fontCSS = await getFontEmbedCSS(
+                containerEl as HTMLElement,
+                options
+            );
+            const url = await toPng(containerEl as HTMLElement, {
+                ...options,
+                fontEmbedCSS: fontCSS + EXPORT_CSS
             });
+            const link = document.createElement("a");
+            link.download = name + ".png";
+            link.href = url;
+            link.click();
+            link.detach();
+        } catch (e) {
+            new Notice(
+                `There was an error creating the image: \n\n${describeError(e)}`
+            );
+            console.error(e);
+        } finally {
+            restoreImages();
+        }
     }
 
     get layouts() {
