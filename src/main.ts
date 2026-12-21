@@ -10,6 +10,7 @@ import {
 import domtoimage from "dom-to-image";
 
 import StatBlockRenderer from "./view/statblock";
+import { attachDaggerheartTracker } from "./view/daggerheart-tracker";
 import { nanoid } from "./util/util";
 import type { Monster, StatblockParameters } from "../index";
 import StatblockSettingTab from "./settings/settings";
@@ -433,6 +434,7 @@ export default class StatBlockPlugin extends Plugin {
         ctx: MarkdownPostProcessorContext
     ) {
         try {
+            const rawSource = source;
             /** Replace Links */
             source = Linkifier.transformSource(source);
 
@@ -450,6 +452,10 @@ export default class StatBlockPlugin extends Plugin {
             });
 
             ctx.addChild(statblock);
+            // A referenced creature may supply the Daggerheart layout from the bestiary.
+            if (!params.layout || params.layout === "Daggerheart Adversary") {
+                attachDaggerheartTracker(this, el, ctx, rawSource);
+            }
         } catch (e) {
             console.error(`Obsidian Statblock Error:\n${e}`);
             let pre = createEl("pre");
