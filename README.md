@@ -21,6 +21,12 @@ From Obsidian v0.9.8, you can activate this plugin within Obsidian by doing the 
 -   Click Install
 -   Once installed, close the community plugins window and activate the newly installed plugin
 
+## Daggerheart encounter trackers
+
+The Daggerheart Adversary layout can display separate HP and Stress checkboxes for multiple opponents with `qty`. Checked boxes are stored in a companion Markdown file (`<note name>.daggerheart-state.md`) so changing HP or Stress does not modify or re-render the encounter note. The state is restored when the note is reopened. To reset the encounter, set `dh_tracker_states: {}` in the companion file. Existing inline `dh_tracker_state` values are imported when the companion file is first created. Add a unique `dh_tracker_id` to a statblock if its definition will change or if you need to distinguish identical blocks without section information. If you move or rename an encounter note, keep its companion file with it and update `dh_tracker_source` to the new vault-relative path.
+
+To run the tracker regression tests, use `node --test tests/daggerheart-tracker.test.mjs`.
+
 # Warning
 
 This plugin comes with no guarantee of stability and bugs may delete data.
